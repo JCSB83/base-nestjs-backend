@@ -63,6 +63,13 @@ export class LokiLoggerService implements LoggerService {
     this.send('trace', message, optionalParams);
   }
 
+  fatal(message: unknown, ...optionalParams: unknown[]): void {
+    if (!this.shouldLog(LogLevel.FATAL)) {
+      return;
+    }
+    this.send('fatal', message, optionalParams);
+  }
+
   private readonly logPriorities: Record<LogLevel, number> = {
     [LogLevel.ALL]: 0,
     [LogLevel.TRACE]: 1,
@@ -166,6 +173,11 @@ export class LokiLoggerService implements LoggerService {
           `\x1b[35m${formatted} ${lokiStatus} ${tag} ${message}\x1b[0m`,
         );
         break;
+      case 'fatal':
+        console.log(
+          `\x1b[1;97;41m${formatted} ${lokiStatus} ${tag} ${message}\x1b[0m`,
+        );
+        break;        
     }
   }
 }
