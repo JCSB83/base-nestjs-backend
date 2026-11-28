@@ -54,6 +54,8 @@ describe('bootstrap', () => {
   };
   let signals: Map<string | symbol, () => void>;
   let savedExitCode: typeof process.exitCode;
+  let createSpy: jest.SpyInstance;
+  let exitSpy: jest.SpyInstance;
 
   const flush = async () => {
     await Promise.resolve();
@@ -75,9 +77,12 @@ describe('bootstrap', () => {
       signals.set(event, listener);
       return process;
     });
-    jest.spyOn(process, 'exit').mockImplementation(() => undefined as never);
+    exitSpy = jest
+      .spyOn(process, 'exit')
+      .mockImplementation(() => undefined as never);
     jest.spyOn(Logger, 'log').mockImplementation(() => undefined);
     jest.spyOn(Logger, 'error').mockImplementation(() => undefined);
+    jest.spyOn(Logger, 'fatal').mockImplementation(() => undefined);
     for (const method of [
       'setTitle',
       'setDescription',
@@ -95,7 +100,7 @@ describe('bootstrap', () => {
       .mockReturnValue(
         document as ReturnType<typeof SwaggerModule.createDocument>,
       );
-    jest
+    createSpy = jest
       .spyOn(NestFactory, 'create')
       .mockResolvedValue(
         app as unknown as Awaited<ReturnType<typeof NestFactory.create>>,
@@ -120,8 +125,8 @@ describe('bootstrap', () => {
 
   it('configura Swagger, logger, validación e interceptor antes de escuchar', async () => {
     await start();
-    expect(jest.spyOn(NestFactory, 'create')).toHaveBeenCalledWith(AppModule, {
-      bufferLogs: true
+    expect(createSpy).toHaveBeenCalledWith(AppModule, {
+      bufferLogs: true,
     });
     expect(builder.setTitle).toHaveBeenCalledWith('test-app');
     expect(builder.setDescription).toHaveBeenCalledWith('description');
@@ -182,7 +187,7 @@ describe('bootstrap', () => {
       'Error closing application',
       error,
     );
-    expect(jest.mocked(process).exitCode).toBe(1);
+    expect(process.exitCode).toBe(1);
   });
 
   it.each(['create', 'listen'])(
@@ -190,14 +195,14 @@ describe('bootstrap', () => {
     async (stage) => {
       const error = new Error('startup failed');
       if (stage === 'create')
-        jest.spyOn(NestFactory, 'create').mockRejectedValue(error);
+        jest.mocked(NestFactory).create.mockRejectedValue(error);
       else app.listen.mockRejectedValue(error);
       await start();
-      expect(jest.mocked(Logger).error).toHaveBeenCalledWith(
+      expect(jest.mocked(Logger).fatal).toHaveBeenCalledWith(
         'Error starting the application:',
         error,
       );
-      expect(jest.spyOn(process, 'exit')).toHaveBeenCalledWith(1);
+      expect(exitSpy).toHaveBeenCalledWith(1);
       if (stage === 'create') expect(app.listen).not.toHaveBeenCalled();
     },
   );

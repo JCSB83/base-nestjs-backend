@@ -70,7 +70,7 @@ async function bootstrap() {
       Logger.log(`${appConfig.appName} running on port ${appConfig.port}`);
     });
   } catch (error) {
-    Logger.error('Error starting the application:', error);
+    Logger.fatal('Error starting the application:', error);
     process.exit(1);
   }
 }

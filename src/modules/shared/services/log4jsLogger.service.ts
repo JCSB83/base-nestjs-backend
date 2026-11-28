@@ -69,4 +69,8 @@ export class Log4jsLoggerService implements LoggerService {
   verbose(message: unknown, ...optionalParams: unknown[]): void {
     this.logger.trace(message, ...optionalParams);
   }
+
+  fatal(message: unknown, ...optionalParams: unknown[]): void {
+    this.logger.fatal(message, ...optionalParams);
+  }
 }
