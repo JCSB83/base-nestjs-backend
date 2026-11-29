@@ -12,6 +12,7 @@ describe('Log4jsLoggerService', () => {
     warn: jest.fn(),
     debug: jest.fn(),
     trace: jest.fn(),
+    fatal: jest.fn(),
   };
   let service: Log4jsLoggerService;
 
@@ -66,10 +67,12 @@ describe('Log4jsLoggerService', () => {
     ['warn', 'warn'],
     ['debug', 'debug'],
     ['verbose', 'trace'],
+    ['fatal', 'fatal'],
   ] as const)(
     'delega %s con el mensaje y todos sus parámetros',
     (method, target) => {
       service[method]({ message: 'hello' }, 'context', 42);
+      expect(logger[target]).toHaveBeenCalledTimes(1);
       expect(logger[target]).toHaveBeenCalledWith(
         { message: 'hello' },
         'context',

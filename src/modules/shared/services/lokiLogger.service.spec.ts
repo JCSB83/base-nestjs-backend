@@ -1,6 +1,6 @@
 import axios from 'axios';
 import type { AppConfig } from '@/app.config';
-import { LokiLoggerService } from './lokiLogger.service';
+import { LogLevel, LokiLoggerService } from './lokiLogger.service';
 
 jest.mock('@/app.config', () => ({ AppConfig: class {} }));
 
@@ -15,9 +15,12 @@ describe('LokiLoggerService', () => {
     lokiURL: 'http://loki:3100',
     appName: 'app',
     environment: 'QA',
-    logLevel: 'ALL',
+    logLevel: LogLevel.ALL,
   };
   let service: LokiLoggerService;
+  let createClient: jest.SpiedFunction<typeof axios.create>;
+  let consoleLog: jest.SpiedFunction<typeof console.log>;
+  let consoleDebug: jest.SpiedFunction<typeof console.debug>;
   const flush = async () => {
     await Promise.resolve();
     await Promise.resolve();
@@ -27,12 +30,14 @@ describe('LokiLoggerService', () => {
   beforeEach(() => {
     jest.resetAllMocks();
     jest.useFakeTimers().setSystemTime(new Date('2026-01-02T03:04:05Z'));
-    jest.spyOn(console, 'log').mockImplementation(() => undefined);
-    jest.spyOn(console, 'debug').mockImplementation(() => undefined);
+    consoleLog = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    consoleDebug = jest
+      .spyOn(console, 'debug')
+      .mockImplementation(() => undefined);
     jest.spyOn(console, 'error').mockImplementation(() => undefined);
-    config.logLevel = 'ALL';
+    config.logLevel = LogLevel.ALL;
     post.mockResolvedValue({});
-    jest
+    createClient = jest
       .spyOn(axios, 'create')
       .mockReturnValue({ post } as unknown as ReturnType<typeof axios.create>);
     service = new LokiLoggerService(config as AppConfig);
@@ -43,7 +48,8 @@ describe('LokiLoggerService', () => {
   });
 
   it('configura el cliente con URL, timeout y JSON', () => {
-    expect(jest.spyOn(axios, 'create')).toHaveBeenCalledWith({
+    expect(createClient).toHaveBeenCalledTimes(1);
+    expect(createClient).toHaveBeenCalledWith({
       baseURL: config.lokiURL,
       timeout: 5000,
       headers: { 'Content-Type': 'application/json' },
@@ -56,11 +62,13 @@ describe('LokiLoggerService', () => {
     ['warn', 'warn', 'log'],
     ['debug', 'debug', 'debug'],
     ['verbose', 'trace', 'log'],
+    ['fatal', 'fatal', 'log'],
   ] as const)(
     'envía %s con etiquetas, timestamp y parámetros',
     async (method, level, output) => {
       service[method]('message', { id: 1 }, 'context');
       await flush();
+      expect(post).toHaveBeenCalledTimes(1);
       expect(post).toHaveBeenCalledWith('/loki/api/v1/push', {
         streams: [
           {
@@ -77,15 +85,27 @@ describe('LokiLoggerService', () => {
           },
         ],
       });
-      expect(jest.spyOn(console, output)).toHaveBeenCalledWith(
+      const consoleOutput = output === 'debug' ? consoleDebug : consoleLog;
+      expect(consoleOutput).toHaveBeenCalledTimes(1);
+      expect(consoleOutput).toHaveBeenCalledWith(
         expect.stringContaining('[loki ON] [' + level.toUpperCase() + ']'),
       );
     },
   );
 
-  it.each(['OFF', 'FATAL'])(
-    'omite todos los métodos si el umbral es %s',
-    async (threshold) => {
+  it.each([
+    [LogLevel.ALL, ['info', 'error', 'warn', 'debug', 'trace', 'fatal']],
+    [LogLevel.TRACE, ['info', 'error', 'warn', 'debug', 'trace', 'fatal']],
+    [LogLevel.DEBUG, ['info', 'error', 'warn', 'debug', 'fatal']],
+    [LogLevel.INFO, ['info', 'error', 'warn', 'fatal']],
+    [LogLevel.MARK, ['error', 'warn', 'fatal']],
+    [LogLevel.WARN, ['error', 'warn', 'fatal']],
+    [LogLevel.ERROR, ['error', 'fatal']],
+    [LogLevel.FATAL, ['fatal']],
+    [LogLevel.OFF, []],
+  ] as const)(
+    'envía únicamente los niveles permitidos por el umbral %s',
+    async (threshold, levels) => {
       config.logLevel = threshold;
       for (const method of [
         'log',
@@ -93,25 +113,35 @@ describe('LokiLoggerService', () => {
         'warn',
         'debug',
         'verbose',
+        'fatal',
       ] as const)
         service[method]('hidden');
       await flush();
-      expect(post).not.toHaveBeenCalled();
-      expect(console.log).not.toHaveBeenCalled();
-      expect(console.debug).not.toHaveBeenCalled();
+      expect(post).toHaveBeenCalledTimes(levels.length);
+      levels.forEach((level, index) => {
+        expect(post).toHaveBeenNthCalledWith(index + 1, '/loki/api/v1/push', {
+          streams: [
+            {
+              stream: { app: 'app', environment: 'QA', level },
+              values: [
+                [
+                  Date.now() + '000000',
+                  JSON.stringify({ message: 'hidden', params: [] }),
+                ],
+              ],
+            },
+          ],
+        });
+      });
+      expect(console.debug).toHaveBeenCalledTimes(
+        levels.some((level) => level === 'debug') ? 1 : 0,
+      );
+      expect(console.log).toHaveBeenCalledTimes(
+        levels.filter((level) => level !== 'debug').length,
+      );
+      expect(console.error).not.toHaveBeenCalled();
     },
   );
-
-  it('incluye el umbral WARN y excluye niveles inferiores', async () => {
-    config.logLevel = 'WARN';
-    service.log('hidden');
-    service.debug('hidden');
-    service.verbose('hidden');
-    service.warn('warning');
-    service.error('error');
-    await flush();
-    expect(post).toHaveBeenCalledTimes(2);
-  });
 
   it('serializa errores con stack y parámetros', async () => {
     const error = new Error('failure');
