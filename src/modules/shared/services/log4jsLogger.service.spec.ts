@@ -61,6 +61,17 @@ describe('Log4jsLoggerService', () => {
     });
   });
 
+  it('no vuelve a configurar log4js si ya fue configurado', () => {
+    const logModule = jest.requireMock<typeof log4js>('log4js');
+    jest.mocked(logModule.configure).mockClear();
+    jest.mocked(logModule.getLogger).mockClear();
+
+    service['configure']();
+
+    expect(logModule.configure).not.toHaveBeenCalled();
+    expect(logModule.getLogger).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['log', 'info'],
     ['error', 'error'],
