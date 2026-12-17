@@ -177,7 +177,7 @@ export class LokiLoggerService implements LoggerService {
         console.log(
           `\x1b[1;97;41m${formatted} ${lokiStatus} ${tag} ${message}\x1b[0m`,
         );
-        break;        
+        break;
     }
   }
 }
