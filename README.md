@@ -2,7 +2,7 @@
 
 Base para desarrollar APIs HTTP con **NestJS y TypeScript**. Incluye configuración validada, logs mediante Log4js o Loki, monitoreo de salud, métricas Prometheus, Swagger y pruebas unitarias.
 
-El módulo raíz carga `AppConfigModule`, `HealthModule`, `MetricsModule` y `SharedModule`. La implementación actual no contiene endpoints de autenticación ni conexiones a bases de datos, aunque el manifiesto conserva dependencias relacionadas con JWT y TypeORM.
+El módulo raíz carga `AppConfigModule`, `HealthModule`, `MetricsModule` y `SharedModule`. La implementación actual no contiene endpoints de autenticación ni conexiones a bases de datos, aunque el manifiesto conserva `@nestjs/typeorm`.
 
 ## Funciones principales
 
@@ -11,13 +11,13 @@ El módulo raíz carga `AppConfigModule`, `HealthModule`, `MetricsModule` y `Sha
 - **Logs configurables:** consola y archivos rotativos con Log4js, o envío HTTP a Loki mediante el provider `LOGGER_SERVICE`.
 - **Seguimiento HTTP:** `LogRequestInterceptor` registra identificador, ruta, estado, duración y cuerpo de respuesta; los controladores pueden omitir el cuerpo mediante `req.logData=false`.
 - **Salud:** endpoints de vida y disponibilidad; en modo Loki, readiness verifica el servicio remoto.
-- **Métricas:** métricas predeterminadas de `prom-client`, contador de solicitudes e histograma de duración.
+- **Métricas:** métricas predeterminadas de `@prometheus-io/client`, contador de solicitudes, histograma de duración y soporte para gauges y recolectores personalizados.
 - **Swagger:** documentación de los controladores de salud y métricas en `/swagger`.
 - **Ciclo de vida:** manejo de errores de arranque y cierre por señales `SIGINT` y `SIGTERM`.
 
 ## Inicio rápido
 
-Necesitas Node.js y pnpm. Para ejecutar localmente con Log4js no necesitas servicios externos.
+Necesitas Node.js y pnpm. El Dockerfile utiliza Node.js 26 y pnpm 12.15.0 como referencia de ejecución. Para ejecutar localmente con Log4js no necesitas servicios externos.
 
 ```bash
 pnpm install
@@ -79,7 +79,7 @@ Los endpoints de salud omiten el cuerpo de respuesta en los logs, conservando ru
 
 ## Métricas Prometheus
 
-[`MetricsService`](src/metrics/metrics.service.ts) utiliza un registro propio de `prom-client` y recolecta las métricas predeterminadas del proceso. El middleware añade:
+[`MetricsService`](src/modules/metrics/infrastructure/services/metrics.service.ts) utiliza un registro propio de `@prometheus-io/client` y recolecta las métricas predeterminadas del proceso. El middleware añade:
 
 | Métrica                               | Tipo       | Contenido                                |
 | ------------------------------------- | ---------- | ---------------------------------------- |
@@ -94,6 +94,22 @@ El prefijo `<app>` corresponde a `APP_NAME` adaptado a un nombre de métrica vá
 - `GET /metrics` está excluido del middleware para que las consultas de Prometheus no incrementen sus propias métricas HTTP.
 
 Configura tu instancia de Prometheus para consultar `/metrics` en el host y puerto de la aplicación. El repositorio no incluye un despliegue de Prometheus.
+
+### Arquitectura y extensión
+
+`MetricsModule` es global y exporta `MetricsService`. La lectura sigue el flujo `MetricsController` → `GetMetricsUseCase` → `MetricsReaderPort` → `PrometheusMetricsReaderAdapter` → `MetricsService`, separando presentación, aplicación e infraestructura.
+
+El servicio permite instrumentar otros módulos con `incrementCounter()`, `observeHistogram()` y `setGauge()`. Para cada nombre de métrica, mantén el mismo tipo y conjunto de etiquetas; cambiar sus valores permite publicar series distintas.
+
+Para actualizar métricas antes de cada lectura:
+
+1. Implementa el contrato [`MetricsCollectorPort`](src/modules/metrics/application/ports/metrics-collector.port.ts), con un método síncrono `collect(): void`.
+2. Marca la clase con `@Injectable()` y [`@MetricCollector()`](src/modules/metrics/infrastructure/decorators/metric-collector.decorator.ts).
+3. Registra la clase como provider en un módulo importado por la aplicación.
+
+`MetricsDiscoveryService` descubre esos proveedores al arrancar y los registra en el servicio. Cada llamada a `getMetrics()` ejecuta los recolectores antes de exportar el registro. Si un recolector falla, la lectura falla y el endpoint responde 500. También existen `registerCollector()` y `unregisterCollector()` para registro explícito; retirar un recolector no elimina las series que ya publicó.
+
+Esta base incluye el mecanismo de extensión, pero no incorpora recolectores de pools ni módulos de PostgreSQL u Oracle.
 
 ## Logging
 
@@ -120,7 +136,7 @@ El interceptor serializa el cuerpo de respuesta cuando `req.logData` está activ
 
 Puedes agregar `--runInBand` a los comandos de Jest para ejecutar las suites en un único proceso.
 
-El script `test:e2e` apunta a `test/jest-e2e.json`, que no existe actualmente. El manifiesto incluye `prepare: husky`, pero no hay hooks de proyecto en `.husky` en el árbol actual.
+El script `test:e2e` apunta a `test/jest-e2e.json`, que no existe actualmente. El script `prepare` configura Husky; los hooks del proyecto están en `.husky/pre-commit` y `.husky/commit-msg`.
 
 ## Ejecución en producción
 
@@ -150,39 +166,45 @@ Para conservar los archivos de log, añade `--mount source=backend-logs,target=/
 
 Las pruebas `*.spec.ts` están junto al código que verifican. Utilizan Jest, `ts-jest` y mocks para aislar servicios externos: no requieren Loki, bases de datos ni un servidor HTTP real.
 
-Verifican configuración, controladores, métricas, middleware, interceptor, loggers, utilidades, errores, selección de providers, arranque y cierre. Swagger y Terminus se simulan en las suites correspondientes; las pruebas no verifican su integración real.
+Verifican configuración, controladores, métricas, middleware, interceptor, loggers, utilidades, errores, selección de providers, arranque y cierre. El módulo de métricas incluye pruebas del caso de uso, adaptador lector, descubrimiento y registro de recolectores. Swagger y Terminus se simulan en las suites correspondientes; las pruebas no verifican su integración real.
 
-Última ejecución verificada el **17 de noviembre de 2026**: **115 pruebas exitosas en 19 suites, sin fallos**.
+Para obtener los resultados y la cobertura del código actual:
 
-| Métrica    | Cobertura |
-| ---------- | --------- |
-| Sentencias | 99,73 %   |
-| Ramas      | 97,11 %   |
-| Funciones  | 100 %     |
-| Líneas     | 99,70 %   |
+```bash
+pnpm test:cov --runInBand
+```
+
+Para ejecutar solo las pruebas del módulo de métricas:
+
+```bash
+pnpm test --runInBand src/modules/metrics
+```
 
 Jest exige un mínimo global del **80 %** en las cuatro métricas. La cobertura considera `src/**/*.ts` y excluye declaraciones `.d.ts` y enums `.enum.ts`. El informe HTML se genera en `coverage/lcov-report/index.html`.
-
-El [informe de resultados](docs/unit-test-results.md) incluye el inventario de archivos, las ramas defensivas pendientes, los problemas encontrados y las recomendaciones.
 
 ## Estructura
 
 ```text
 src/
 ├── @types/express/       # Extensiones de tipos de Express
-├── health/               # Comprobaciones de vida y disponibilidad
-├── metrics/              # Servicio, controlador y middleware de métricas
-├── shared/
-│   ├── controllers/      # Transformación común de excepciones
-│   ├── dto/              # Respuesta común
-│   ├── errors/           # Errores de repositorio y casos de uso
-│   ├── interceptors/     # Registro de solicitudes HTTP
-│   ├── services/         # Loggers Log4js y Loki
-│   └── utils/            # Identificadores y composición de esquemas
+├── modules/
+│   ├── health/           # Comprobaciones de vida y disponibilidad
+│   ├── metrics/
+│   │   ├── application/     # Puertos y caso de uso de lectura
+│   │   ├── infrastructure/ # Adaptador, servicios, decorador y middleware
+│   │   ├── presentation/   # Controlador HTTP
+│   │   └── metrics.module.ts
+│   └── shared/
+│       ├── controllers/  # Transformación común de excepciones
+│       ├── dto/          # Respuesta común
+│       ├── errors/       # Errores de repositorio y casos de uso
+│       ├── interceptors/ # Registro de solicitudes HTTP
+│       ├── services/     # Loggers Log4js y Loki
+│       └── utils/        # Identificadores y composición de esquemas
 ├── app.config.ts         # Configuración y esquema Joi
 ├── app.config.module.ts  # Carga y validación del entorno
 ├── app.module.ts         # Composición de módulos
 └── main.ts               # Arranque y cierre
 ```
 
-Consulta la [documentación técnica](docs/base.md) para el detalle de arquitectura, configuración, métricas, logs y límites actuales, y el [informe de pruebas](docs/unit-test-results.md) para los resultados de validación. El archivo `docs/unit-test-audit.md` describe una versión anterior con autenticación y persistencia; sus rutas y cifras no representan el código actual.
+Consulta la [documentación técnica](docs/base.md) para ampliar la información de configuración, logs y ciclo de vida. El código de métricas y su organización actual están en [`src/modules/metrics`](src/modules/metrics).
